@@ -32,7 +32,16 @@ fi
 
 ( crontab -l 2>/dev/null | grep -v 'fk-flight-finder/run.sh' || true; echo '0 * * * * /opt/fk-flight-finder/run.sh' ) | crontab -
 cat > /etc/logrotate.d/fk-flight-finder <<'LOGROTATE'
-/var/log/fk-flight-finder.log { weekly rotate 14 compress missingok notifempty }
+/var/log/fk-flight-finder.log {
+  su root root
+  weekly
+  rotate 14
+  compress
+  delaycompress
+  copytruncate
+  missingok
+  notifempty
+}
 LOGROTATE
 
 echo
