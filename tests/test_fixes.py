@@ -113,6 +113,58 @@ class EmptyRetries(unittest.TestCase):
         self.assertIsNone(out)
 
 
+def fixture_payload(name):
+    import gzip, json, os, re
+    here = os.path.dirname(os.path.abspath(__file__))
+    html = gzip.open(os.path.join(here, "fixtures", f"{name}.html.gz"), "rt", encoding="utf-8").read()
+    raw = re.search(r'<script class="ds:1"[^>]*>(.*?)</script>', html, re.S).group(1).split("data:", 1)[1].rsplit(",", 1)[0]
+    return json.loads(raw)
+
+
+class Insight(unittest.TestCase):
+    """Google's own typical price and 60-day price history, read from slot 5 of a real saved page."""
+
+    def test_real_page(self):
+        i = scrape._insight(fixture_payload("blr_kul_2stop"))
+        self.assertEqual((i["typical"], i["low"], i["high"]), (20709, 19000, 32500))
+        h = i["history"]
+        self.assertEqual(h["start"], "2026-08-05")
+        self.assertEqual(len(h["prices"]), 62)
+        self.assertEqual((h["prices"][0], h["prices"][-1]), (23281, 29828))  # last point is the day the page was read
+
+    def test_the_typical_price_depends_on_the_stop_limit(self):
+        # the non-stop page of the same trip has a different typical price: it is per query, so it compares like with like
+        self.assertEqual(scrape._insight(fixture_payload("blr_kul_nonstop"))["typical"], 22302)
+
+    def test_a_page_without_it_has_no_insight(self):
+        self.assertIsNone(scrape._insight([None] * 6))
+        self.assertIsNone(scrape._insight([]))
+        self.assertIsNone(scrape._insight("nonsense"))
+        self.assertIsNone(scrape._insight([0, 0, 0, 0, 0, [4, [None, 1], [None, "x"], [None, 0], [None, 1], [None, 2]]]))
+
+    def test_an_impossible_range_is_refused(self):
+        slot = [4, [None, 30000], [None, 40000], [None, -1], [None, 19000], [None, 32500], 1]  # typical above the range
+        self.assertIsNone(scrape._insight([0, 0, 0, 0, 0, slot]))
+
+    def test_history_with_gaps_is_dropped_but_the_range_is_kept(self):
+        day = 86_400_000
+        pts = [[1785868200000 + n * day, 20000 + n] for n in range(10)]
+        pts[4][0] += day  # a missing day
+        slot = [4, [None, 25000], [None, 21000], [None, -4000], [None, 19000], [None, 32000], 1, None, None, None, [pts]]
+        i = scrape._insight([0, 0, 0, 0, 0, slot])
+        self.assertEqual(i["typical"], 21000)
+        self.assertIsNone(i["history"])
+
+    def test_it_is_stored_with_the_fare(self):
+        f = {"price": 30000, "outStops": 0, "inStops": 0, "outDuration": 1, "inDuration": 1, "airline": "x",
+             "insight": {"typical": 21000, "low": 19000, "high": 32000, "history": None}}
+        rec = scrape.to_fare(BLR, DPS, "2027-01-12", "2027-01-17", f, "t")
+        self.assertEqual(rec["insight"]["typical"], 21000)
+        self.assertEqual(rec["scrapedPrice"], 30000)
+        f.pop("insight")
+        self.assertNotIn("insight", scrape.to_fare(BLR, DPS, "2027-01-12", "2027-01-17", f, "t"))
+
+
 class FareId(unittest.TestCase):
     def fare(self, price):
         f = {"price": price, "outStops": 0, "inStops": 0, "outDuration": 400, "inDuration": 400, "airline": "IndiGo"}

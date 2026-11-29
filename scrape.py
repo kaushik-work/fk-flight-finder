@@ -639,15 +639,61 @@ class _Seg:
 
 
 class _Itinerary:
-    __slots__ = ("price", "flights", "airlines", "baggage_links")
+    __slots__ = ("price", "flights", "airlines", "baggage_links", "insight")
 
-    def __init__(self, price: int, flights: list[_Seg], airlines: list[str], baggage_links: dict[str, str] | None = None) -> None:
+    def __init__(self, price: int, flights: list[_Seg], airlines: list[str], baggage_links: dict[str, str] | None = None,
+                 insight: dict[str, Any] | None = None) -> None:
         self.price = price
         self.flights = flights
         self.airlines = airlines
         # Airline name -> that airline's own baggage page. Google's data carries these links, not the allowance
         # itself: the weights and fees per fare are not in the response we read.
         self.baggage_links = baggage_links or {}
+        # Google's own "usual price" for this exact trip (same for every itinerary on the page); see _insight.
+        self.insight = insight
+
+
+_IST = 19800  # seconds: Google stamps its daily price points at midnight Indian time
+
+
+def _insight(payload: Any) -> dict[str, Any] | None:
+    """Google's price insight for the trip on this page, from payload slot 5. Costs no request: it is on every page.
+
+    Slot 5 holds, as [None, rupees] pairs: [1] the cheapest fare on the page, [2] the TYPICAL price for this trip, [3] the
+    difference between them, [4] and [5] the low and high ends of the typical range. Its [10] is the trip's PRICE HISTORY:
+    one [timestamp_ms, price] point a day for about the last 60 days, ending on the day the page was read. These are Google's
+    figures for the same stop limit we asked for, so they compare like with like with the price we store.
+
+    Returns {"typical", "low", "high", "history": {"start": "YYYY-MM-DD", "prices": [..]} | None} or None when the slot is
+    missing or not in this shape. Never raises: an unfamiliar page just has no insight.
+    """
+    try:
+        slot = payload[5] if len(payload) > 5 else None
+        if not isinstance(slot, list) or len(slot) < 6:
+            return None
+
+        def rupees(i: int) -> int | None:
+            x = slot[i]
+            if isinstance(x, list) and len(x) > 1 and isinstance(x[1], (int, float)) and not isinstance(x[1], bool):
+                return int(round(x[1]))
+            return None
+
+        typical, low, high = rupees(2), rupees(4), rupees(5)
+        if typical is None or low is None or high is None or not (0 < low <= typical <= high):
+            return None
+        out: dict[str, Any] = {"typical": typical, "low": low, "high": high, "history": None}
+        for item in slot[6:]:
+            series = item[0] if isinstance(item, list) and item and isinstance(item[0], list) else None
+            if not series or not isinstance(series[0], list) or len(series[0]) != 2:
+                continue
+            pts = [(int(a // 1000) + _IST) // 86400 for a, b in series if isinstance(a, (int, float)) and isinstance(b, (int, float))]
+            prices = [int(b) for a, b in series if isinstance(a, (int, float)) and isinstance(b, (int, float))]
+            if len(pts) >= 7 and len(pts) == len(prices) and all(b - a == 1 for a, b in zip(pts, pts[1:])):
+                out["history"] = {"start": date.fromordinal(date(1970, 1, 1).toordinal() + pts[0]).isoformat(), "prices": prices}
+            break
+        return out
+    except (TypeError, ValueError, IndexError, OverflowError):
+        return None
 
 
 def _baggage_links(payload: Any) -> dict[str, str]:
@@ -705,6 +751,7 @@ def _parse_page(html: str) -> list[_Itinerary]:
         return []
 
     baggage_links = _baggage_links(payload)
+    insight = _insight(payload)
     out: list[_Itinerary] = []
     for entry in items:
         try:
@@ -727,7 +774,7 @@ def _parse_page(html: str) -> list[_Itinerary]:
                         plane_type=sf[17] if len(sf) > 17 else None,
                     )
                 )
-            out.append(_Itinerary(int(round(price)), segs, list(flight[1] or []), baggage_links))
+            out.append(_Itinerary(int(round(price)), segs, list(flight[1] or []), baggage_links, insight))
         except (IndexError, TypeError, ValueError):
             continue  # one malformed itinerary must not cost the rest
     return out
@@ -1072,6 +1119,7 @@ def scrape_route(origin: Place, dest: Place, dep: str, ret: str, state: RouteSta
             for name in airlines
             if getattr(best, "baggage_links", {}).get(name)
         ],
+        "insight": getattr(best, "insight", None),
     }
 
 
@@ -1122,6 +1170,9 @@ def to_fare(origin: Place, dest: Place, dep: str, ret: str, fare: dict[str, Any]
         "deepLink": deep_link,
         # Each airline's own baggage page, as Google lists it. The allowance itself is not in the data.
         "baggage": fare.get("baggage") or [],
+        # Google's typical price, its typical range and about 60 days of this trip's daily price, all in Google's own
+        # (unadjusted) rupees, so compare them with scrapedPrice, not with price.
+        **({"insight": fare["insight"]} if fare.get("insight") else {}),
         "source": "google_flights",
         "retrievedAt": retrieved_at,
     }

@@ -10,6 +10,12 @@ nothing, the old fares stay.
 ## How it works now
 
 - **8 origins x 53 destinations** (`routes.json`), trip lengths **3, 4, 5, 6, 7 nights**.
+- **Google's own "usual price" and 60-day history (free).** Every page we already download carries, in payload slot 5, Google's
+  typical price for the trip, the low and high ends of its typical range, and about 60 daily price points for that trip.
+  `_insight` reads it and each fare is stored with `insight: {typical, low, high, history: {start, prices}}`, in Google's raw
+  (unadjusted) rupees, so compare it with `scrapedPrice`, not `price`. No extra request is needed. It is per trip and per stop
+  limit (the non-stop page of the same trip has a different typical price), and the history is for the exact date pair, not for
+  neighbouring dates. Slot 17 is only airport and city details; there is no multi-destination price list in the page.
 - **One booking only.** Separate-ticket and self-transfer itineraries are left out (`SCRAPE_HIDE_SELF_TRANSFER`, default on), so
   the cheapest fare can be bought as one ticket. It raises some fares a little (BLR to Bali +5%, BOM to Dubai +2% in a test).
 - **Empty pages are a coin toss.** On a route that has fares, Google answers the same query price, price, empty, price... A route
