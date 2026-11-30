@@ -9,7 +9,7 @@ nothing, the old fares stay.
 
 ## How it works now
 
-- **8 origins x 53 destinations** (`routes.json`), trip lengths **3, 4, 5, 6, 7 nights**.
+- **8 origins x 54 destinations** (`routes.json`), trip lengths **3, 4, 5, 6, 7 nights**.
 - **Google's own "usual price" and 60-day history (free).** Every page we already download carries, in payload slot 5, Google's
   typical price for the trip, the low and high ends of its typical range, and about 60 daily price points for that trip.
   `_insight` reads it and each fare is stored with `insight: {typical, low, high, history: {start, prices}}`, in Google's raw

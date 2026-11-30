@@ -198,6 +198,13 @@
       "domestic": false
     },
     {
+      "slug": "frankfurt",
+      "code": "FRA",
+      "city": "Frankfurt",
+      "country": "Germany",
+      "domestic": false
+    },
+    {
       "slug": "zurich",
       "code": "ZRH",
       "city": "Zurich",
